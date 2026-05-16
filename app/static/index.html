@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shopify Importer / Exporter</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f6f6f7; color: #1a1a1a; }
+  .header { background: #008060; color: white; padding: 16px 32px; display: flex; align-items: center; gap: 12px; }
+  .header h1 { font-size: 18px; font-weight: 600; }
+  .tabs { display: flex; background: white; border-bottom: 1px solid #e1e3e5; padding: 0 32px; }
+  .tab { padding: 14px 20px; cursor: pointer; border-bottom: 3px solid transparent; font-size: 14px; font-weight: 500; color: #6d7175; }
+  .tab.active { border-bottom-color: #008060; color: #008060; }
+  .panel { display: none; padding: 32px; max-width: 720px; margin: 0 auto; }
+  .panel.active { display: block; }
+  .card { background: white; border-radius: 8px; border: 1px solid #e1e3e5; padding: 24px; margin-bottom: 20px; }
+  .card h2 { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+  .card p { font-size: 14px; color: #6d7175; margin-bottom: 16px; line-height: 1.5; }
+  .drop-zone { border: 2px dashed #c9cccf; border-radius: 8px; padding: 40px; text-align: center; cursor: pointer; transition: all 0.2s; }
+  .drop-zone:hover, .drop-zone.drag-over { border-color: #008060; background: #f0faf6; }
+  .drop-zone input[type=file] { display: none; }
+  .drop-zone .icon { font-size: 32px; margin-bottom: 8px; }
+  .drop-zone .label { font-size: 14px; color: #6d7175; }
+  .drop-zone .label strong { color: #008060; cursor: pointer; }
+  .btn { display: inline-block; padding: 10px 20px; border-radius: 6px; border: none; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .btn-primary { background: #008060; color: white; }
+  .btn-primary:hover { background: #006e52; }
+  .btn-primary:disabled { background: #95c9b4; cursor: not-allowed; }
+  .btn-secondary { background: white; color: #1a1a1a; border: 1px solid #c9cccf; }
+  .btn-secondary:hover { background: #f6f6f7; }
+  .log { background: #1a1a1a; color: #e1e3e5; border-radius: 6px; padding: 16px; font-family: monospace; font-size: 13px; max-height: 360px; overflow-y: auto; margin-top: 16px; display: none; }
+  .log-line { margin-bottom: 4px; line-height: 1.4; }
+  .log-line.created { color: #70c1a0; }
+  .log-line.updated { color: #82adf7; }
+  .log-line.deleted { color: #f7a482; }
+  .log-line.error { color: #f78282; }
+  .log-line.done { color: #ffd482; font-weight: bold; }
+  .progress-bar { height: 6px; background: #e1e3e5; border-radius: 3px; margin-top: 12px; display: none; }
+  .progress-fill { height: 100%; background: #008060; border-radius: 3px; width: 0%; transition: width 0.3s; }
+  .summary { background: #f0faf6; border: 1px solid #95c9b4; border-radius: 6px; padding: 14px; margin-top: 12px; font-size: 14px; display: none; }
+  .summary span { margin-right: 16px; }
+  .filename { font-size: 13px; color: #6d7175; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+  <h1>Shopify Importer / Exporter</h1>
+</div>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('import')">Import</div>
+  <div class="tab" onclick="switchTab('export')">Export</div>
+</div>
+
+<div id="panel-import" class="panel active">
+  <div class="card">
+    <h2>Import products from CSV</h2>
+    <p>Upload a Matrixify-format CSV file. Products will be created or updated in your Shopify store. The file must use the standard Matrixify column headers.</p>
+
+    <div class="drop-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+      <input type="file" id="fileInput" accept=".csv" onchange="onFileSelected(this)">
+      <div class="icon">📄</div>
+      <div class="label">Drop CSV here or <strong>browse</strong></div>
+    </div>
+    <div class="filename" id="fileName"></div>
+
+    <div class="progress-bar" id="progressBar"><div class="progress-fill" id="progressFill"></div></div>
+
+    <div style="margin-top: 16px; display: flex; gap: 10px; align-items: center;">
+      <button class="btn btn-primary" id="importBtn" onclick="startImport()" disabled>Import</button>
+      <span id="importStatus" style="font-size:13px; color:#6d7175;"></span>
+    </div>
+
+    <div class="log" id="importLog"></div>
+    <div class="summary" id="importSummary"></div>
+  </div>
+</div>
+
+<div id="panel-export" class="panel">
+  <div class="card">
+    <h2>Export products to CSV</h2>
+    <p>Downloads all products from your Shopify store as a Matrixify-format CSV file. You can re-import this file after editing.</p>
+    <button class="btn btn-primary" id="exportBtn" onclick="startExport()">Download CSV</button>
+    <div id="exportStatus" style="font-size:13px; color:#6d7175; margin-top: 10px;"></div>
+  </div>
+</div>
+
+<script>
+  let selectedFile = null;
+
+  function switchTab(name) {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    event.target.classList.add('active');
+    document.getElementById('panel-' + name).classList.add('active');
+  }
+
+  const dropZone = document.getElementById('dropZone');
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    const f = e.dataTransfer.files[0];
+    if (f && f.name.endsWith('.csv')) { selectedFile = f; updateFileUI(f.name); }
+  });
+
+  function onFileSelected(input) {
+    const f = input.files[0];
+    if (f) { selectedFile = f; updateFileUI(f.name); }
+  }
+
+  function updateFileUI(name) {
+    document.getElementById('fileName').textContent = '📎 ' + name;
+    document.getElementById('importBtn').disabled = false;
+    document.getElementById('importLog').style.display = 'none';
+    document.getElementById('importSummary').style.display = 'none';
+    document.getElementById('progressBar').style.display = 'none';
+    document.getElementById('progressFill').style.width = '0%';
+  }
+
+  async function startImport() {
+    if (!selectedFile) return;
+    const btn = document.getElementById('importBtn');
+    const log = document.getElementById('importLog');
+    const summary = document.getElementById('importSummary');
+    const progress = document.getElementById('progressBar');
+    const fill = document.getElementById('progressFill');
+    const status = document.getElementById('importStatus');
+
+    btn.disabled = true;
+    log.innerHTML = '';
+    log.style.display = 'block';
+    summary.style.display = 'none';
+    progress.style.display = 'block';
+    status.textContent = 'Importing…';
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+      const resp = await fetch('/import', { method: 'POST', body: formData });
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const data = JSON.parse(line);
+          if (data.done) {
+            const s = data.summary;
+            summary.innerHTML = `<strong>Done!</strong> &nbsp;
+              <span>✅ Created: ${s.created}</span>
+              <span>🔄 Updated: ${s.updated}</span>
+              <span>🗑 Deleted: ${s.deleted}</span>
+              <span>⚠️ Failed: ${s.failed}</span>
+              <span>— Skipped: ${s.skipped}</span>`;
+            summary.style.display = 'block';
+            fill.style.width = '100%';
+            status.textContent = '';
+            const dline = document.createElement('div');
+            dline.className = 'log-line done';
+            dline.textContent = `✓ Import complete — ${s.created} created, ${s.updated} updated, ${s.failed} failed`;
+            log.appendChild(dline);
+          } else {
+            const action = data.action || '';
+            const cls = ['created','updated','deleted','error'].includes(action) ? action : '';
+            const icon = {created:'✚',updated:'↺',deleted:'✕',error:'✗'}[action] || '·';
+            const div = document.createElement('div');
+            div.className = 'log-line ' + cls;
+            const p = data.progress;
+            const pct = p ? Math.round(p.current / p.total * 100) : 0;
+            if (p) fill.style.width = pct + '%';
+            div.textContent = `[${p ? p.current + '/' + p.total : ''}] ${icon} ${data.handle} — ${action}${data.error ? ' (' + data.error + ')' : ''}`;
+            log.appendChild(div);
+            log.scrollTop = log.scrollHeight;
+          }
+        }
+      }
+    } catch (e) {
+      const div = document.createElement('div');
+      div.className = 'log-line error';
+      div.textContent = '✗ Error: ' + e.message;
+      log.appendChild(div);
+      status.textContent = '';
+    }
+
+    btn.disabled = false;
+  }
+
+  async function startExport() {
+    const btn = document.getElementById('exportBtn');
+    const status = document.getElementById('exportStatus');
+    btn.disabled = true;
+    status.textContent = 'Fetching products from Shopify…';
+    try {
+      const resp = await fetch('/export');
+      if (!resp.ok) {
+        const err = await resp.json();
+        status.textContent = '✗ Error: ' + err.detail;
+        btn.disabled = false;
+        return;
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'shopify-export.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      status.textContent = '✓ Downloaded successfully';
+    } catch (e) {
+      status.textContent = '✗ Error: ' + e.message;
+    }
+    btn.disabled = false;
+  }
+</script>
+</body>
+</html>
